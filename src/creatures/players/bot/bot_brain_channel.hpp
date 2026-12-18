@@ -18,12 +18,16 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <fcntl.h>
-#include <sys/file.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
-#include <unistd.h>
+#ifdef _WIN32
+	#include <process.h>
+#else
+	#include <fcntl.h>
+	#include <sys/file.h>
+	#include <sys/socket.h>
+	#include <sys/stat.h>
+	#include <sys/un.h>
+	#include <unistd.h>
+#endif
 
 class Creature;
 
@@ -34,6 +38,10 @@ namespace botbrain {
 	class Channel {
 	public:
 		explicit Channel(const std::string &directory) {
+#ifdef _WIN32
+			(void)directory;
+			throw std::runtime_error("brain IPC is only supported on POSIX");
+#else
 			if (directory.empty() || directory.size() > 80 || !std::filesystem::path(directory).is_absolute()
 			    || std::filesystem::is_symlink(directory)) {
 				throw std::runtime_error("invalid brain socket directory");
@@ -77,11 +85,14 @@ namespace botbrain {
 					throw std::runtime_error("cannot share brain socket with worker owner");
 				}
 			}
+#endif
 		}
 		~Channel() {
+#ifndef _WIN32
 			close(fd_);
 			unlink(path_.c_str());
 			close(lock_);
+#endif
 		}
 		Channel(const Channel &) = delete;
 		Channel &operator=(const Channel &) = delete;
@@ -92,6 +103,10 @@ namespace botbrain {
 		}
 
 		bool sendEncoded(std::string_view encoded) const {
+#ifdef _WIN32
+			(void)encoded;
+			return false;
+#else
 			if (encoded.size() > 32768) {
 				return false;
 			}
@@ -99,9 +114,13 @@ namespace botbrain {
 			destination.sun_family = AF_UNIX;
 			std::copy(worker_.begin(), worker_.end(), destination.sun_path);
 			return sendto(fd_, encoded.data(), encoded.size(), MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&destination), sizeof(destination)) == static_cast<ssize_t>(encoded.size());
+#endif
 		}
 
 		std::vector<nlohmann::json> receive() const {
+#ifdef _WIN32
+			return {};
+#else
 			std::vector<nlohmann::json> packets;
 			for (int count = 0; count < 32; ++count) {
 				std::array<char, 32769> buffer {};
@@ -120,11 +139,14 @@ namespace botbrain {
 				}
 			}
 			return packets;
+#endif
 		}
 
 	private:
+#ifndef _WIN32
 		int fd_ = -1, lock_ = -1;
 		std::string path_, worker_;
+#endif
 	};
 
 	class TelemetryOutbox {
@@ -461,7 +483,13 @@ namespace botbrain {
 			if (autonomousNativeFallback && !autonomous) {
 				throw std::runtime_error("autonomous_native_fallback requires autonomous_bot");
 			}
-			world = std::to_string(getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+			world = std::to_string(
+#ifdef _WIN32
+				_getpid()
+#else
+				getpid()
+#endif
+			) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 			channel = std::make_unique<Channel>(config.at("socket_directory").get<std::string>());
 		}
 	};
