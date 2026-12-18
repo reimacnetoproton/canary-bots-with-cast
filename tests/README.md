@@ -157,7 +157,7 @@ directly uses the [manual database settings](#integration-test-database) instead
 
 [CI](../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes
 to `main` and manual dispatch. The stable **Canary quality** job requires all
-three jobs below to succeed for the triggering revision.
+four build and test jobs below to succeed for the triggering revision.
 The [branch ruleset](../.github/rulesets/main-quality.json) is a template
 for GitHub. Checking in this file does not enable branch protection.
 
@@ -182,6 +182,10 @@ for GitHub. Checking in this file does not enable branch protection.
   its required catalog, then verifies that the full discovered set ran once
   and passed. Missing, disabled, skipped, duplicate or failing cases block
   the job. Benchmark times are informational.
+- `windows` builds `canary.exe` with the `windows-release` preset on Windows
+  Server 2022/MSVC v143. The preset's newer toolset is overridden to match the
+  hosted runner; this job validates the Windows build but does not publish a
+  release artifact.
 
 The [release mutation workflow](../.github/workflows/mutations.yml) runs separately
 on Mondays at 06:23 UTC or by manual dispatch. The in-server Lua lifecycle
