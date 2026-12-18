@@ -918,7 +918,7 @@ botDepotLockerPct = 40
 -- ============================================================================
 -- Number of bot players to load on startup. Set to 0 to disable or 10 for a small test.
 -- Stratified-pick by level/voc/town from the bot pool (account_id=65000, currently 997 bots).
-botPlayersOnline = 500
+botPlayersOnline = 50
 -- Optional comma-separated bot character GUIDs. Include these bots and fill the
 -- population with the closest levels, using current database levels at startup.
 -- Use "players" to rank bots by distance from recent human levels, or "players:15" to cap the gap.

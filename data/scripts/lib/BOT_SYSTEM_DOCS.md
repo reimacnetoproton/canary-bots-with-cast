@@ -36,7 +36,7 @@ This is a concise operator/user reference. For day-to-day setup see the repo
 
 - The database seeds ~**997** bot characters across the game's cities, spread by
   level and vocation. You do **not** run all of them.
-- **`botPlayersOnline`** (config.lua, default **500**) sets how many load at
+- **`botPlayersOnline`** (config.lua, default **50**) sets how many load at
   startup, drawn evenly across the level/vocation/town spread. Range **0 → 997**.
   Set `0` to disable bots entirely.
 - **`botPlayersShowAsOnline`** — whether bots (awake or hibernated) count toward
