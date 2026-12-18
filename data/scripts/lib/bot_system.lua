@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Bot Player System -- Gesior-style auto-walk for Canary 13.x
--- 200 bots across all cities, inter-city travel, fight/flight, random PK
+-- Autonomous bots across all cities, inter-city travel, fight/flight, random PK
 -- Uses creature:startAutoWalk() + creature:isWalking() (server-side walk scheduler)
 -- ============================================================================
 
@@ -44,9 +44,9 @@ BOT_CONFIG = BOT_CONFIG or {
 	-- Confirms: bots are the load source. Now testing taskset CPU pinning.
 	MASTER_DISABLE = false,
 	BOT_ACCOUNT_ID = 65000,
-	-- Active bot count comes from config.lua botPlayersOnline (default 200 if unset).
+	-- Active bot count comes from config.lua botPlayersOnline (default 50 if unset).
 	-- Capped by BotStartup against the actual DB pool size (currently 997 bots in MySQL).
-	TARGET_ONLINE = (configManager and configManager.getNumber(configKeys.BOT_PLAYERS_ONLINE)) or 200,
+	TARGET_ONLINE = (configManager and configManager.getNumber(configKeys.BOT_PLAYERS_ONLINE)) or 50,
 	-- Sole consumer is botManager:interval() (bot_manager.lua), whose onThink body is now
 	-- ONLY the bot_commands queue poll — the population manager it was named for is disabled.
 	-- Was 10000, which made every /cavebot command wait 0-10s (mean 5s) and made agentic
@@ -6779,4 +6779,7 @@ function BotSystem.exitParty(player, state)
 	logger.info("[Bot] " .. player:getName() .. " left party, returning to IDLE")
 end
 
-logger.info("[BotSystem] Bot system library loaded (200 bots, all cities, travel, fight/flight, PK, hunting, party)")
+logger.info(
+	"[BotSystem] Bot system library loaded (target={} bots, all cities, travel, fight/flight, PK, hunting, party)",
+	BOT_CONFIG.TARGET_ONLINE
+)

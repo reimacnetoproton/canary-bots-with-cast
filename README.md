@@ -215,7 +215,8 @@ are optional.
 
 Optional GPT-6 Luna party companions (Responses, Decisions, persistent contextual learning and a shared USD 50 monthly cap): see [deployment/brain](deployment/brain/README.md). Disabled by default; the initial pilot is limited to three native bots.
 
-- **How many:** `botPlayersOnline` in `config.lua` (default `500`, range `0`–~997).
+- **How many:** `botPlayersOnline` in `config.lua` (default `50` for new configs; an
+  existing `config.lua` value remains authoritative; range `0`–~997).
 - **What they do:** idle/wander, walk to POIs (depot/temple/shops/NPCs), hunt,
   travel by boat, chat (observer-gated banter + trade ads + keyword replies),
   trade on the market, own & furnish houses, form parties, defend themselves,
@@ -257,7 +258,7 @@ section that overrides selected defaults (e.g., `rateUseStages = true`, `rateLoo
 (`/cavebot _global reloadconfig`); adding or renaming a key needs a rebuild.
 
 ```lua
-botPlayersOnline       = 500    -- how many bots load at startup (0 disables)
+botPlayersOnline       = 50     -- how many bots load at startup (0 disables)
 botPlayersShowAsOnline = true   -- count bots in the online list
 botDensityCapEnabled   = true   -- cap how many bots wake around a player
 botRoamEnable          = true   -- ambient roam: bots wander near players

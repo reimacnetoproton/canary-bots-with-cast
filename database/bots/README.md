@@ -134,7 +134,7 @@ repair the schema offline and leaves both version keys untouched.
   bid data. Houses left unowned (owner `0`) simply won't render their stored
   items until a bot claims them.
 - **Bot count at runtime** is controlled by `botPlayersOnline` in `config.lua`
-  (default 500, capped at the 997 seeded). You do not need all of them online.
+  (default 50, capped at the 997 seeded). You do not need all of them online.
 - To regenerate the bot population at a different size/name-set, see
   `tools/bot_population_generator/`.
 
