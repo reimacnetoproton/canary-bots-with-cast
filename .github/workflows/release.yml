@@ -1,0 +1,231 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require a stable SemVer tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags must use stable vX.Y.Z SemVer, got $TAG"
+            exit 1
+          fi
+          version="${TAG#v}"
+          source_version=$(sed -nE 's/.*SERVER_RELEASE_VERSION = "([^"]+)".*/\1/p' src/core.hpp)
+          if [[ "$source_version" != "$version" ]]; then
+            echo "::error::Tag $TAG does not match SERVER_RELEASE_VERSION $source_version"
+            exit 1
+          fi
+
+  linux:
+    name: Linux x64 release (GCC 13)
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    env:
+      CC: gcc-13
+      CXX: g++-13
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: |
+          set -euo pipefail
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y gcc-13 g++-13 ninja-build ccache pkg-config autoconf automake libtool binutils; then
+              break
+            fi
+            [ "$attempt" -lt 3 ] || { echo "toolchain install failed after 3 attempts" >&2; exit 1; }
+            echo "apt attempt $attempt failed; retrying in 15s" >&2
+            sleep 15
+          done
+
+      - name: Read vcpkg baseline
+        run: echo "VCPKG_COMMIT=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-release-linux-x64-gcc13-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-ci-linux-x64-gcc13-${{ env.VCPKG_COMMIT }}-
+
+      - uses: hendrikmuhs/ccache-action@v1.2.20
+        with:
+          max-size: "2G"
+          key: ccache-release-linux-x64-gcc13
+          restore-keys: ccache-ci-linux-x64-gcc13
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitURL: https://github.com/microsoft/vcpkg.git
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      - name: Configure release preset
+        run: |
+          set -euo pipefail
+          mkdir -p .vcpkg-bincache
+          cmake --preset linux-release -DTOGGLE_BIN_FOLDER=ON \
+            -DCANARY_TARGET_ARCH=x86-64-v2 \
+            -DOPTIONS_ENABLE_SCCACHE=OFF -DOPTIONS_ENABLE_CCACHE=ON
+
+      - name: Build server and bot engine
+        run: |
+          set -euo pipefail
+          JOBS=$(( $(free -g | awk '/^Mem:/{print $2}') / 3 )); [ "$JOBS" -ge 1 ] || JOBS=1
+          [ "$JOBS" -le "$(nproc)" ] || JOBS=$(nproc)
+          cmake --build --preset linux-release --parallel "$JOBS" --target canary bot_engine
+          test -x build/linux-release/bin/canary
+          test -f build/linux-release/bin/libbot_engine.so
+
+      - name: Package Linux runtime
+        run: |
+          set -euo pipefail
+          mkdir -p release/canary-linux-release
+          install -m 0755 build/linux-release/bin/canary release/canary-linux-release/
+          install -m 0644 build/linux-release/bin/libbot_engine.so release/canary-linux-release/
+          install -m 0644 config.lua.dist LICENSE release/canary-linux-release/
+          {
+            echo "version=$GITHUB_REF_NAME"
+            echo "commit=$GITHUB_SHA"
+            echo "platform=linux-x86_64"
+            echo "arch=x86-64-v2"
+          } > release/canary-linux-release/BUILD_INFO
+          (cd release/canary-linux-release && sha256sum canary libbot_engine.so config.lua.dist LICENSE > SHA256SUMS)
+          (cd release && zip -qr canary-linux-release.zip canary-linux-release)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canary-linux-release
+          path: release/canary-linux-release.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows x64 release (MSVC v143)
+    needs: validate
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\.tools\vcpkg
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read vcpkg baseline
+        shell: pwsh
+        run: |
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          "VCPKG_COMMIT=$baseline" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - uses: actions/cache@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-release-win-x64-v143-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-win-x64-v143-${{ env.VCPKG_COMMIT }}-
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: ${{ github.workspace }}\.tools\vcpkg
+          vcpkgGitURL: https://github.com/microsoft/vcpkg.git
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      - name: Configure Windows release preset
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .vcpkg-bincache | Out-Null
+          cmake --preset windows-release -DTOGGLE_BIN_FOLDER=ON `
+            -DVCPKG_PLATFORM_TOOLSET=v143 `
+            -DOPTIONS_ENABLE_SCCACHE=OFF `
+            -DOPTIONS_ENABLE_CCACHE=OFF `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build and package Windows runtime
+        shell: pwsh
+        run: |
+          $ramGB = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+          $jobs = [math]::Max(1, [math]::Min([Environment]::ProcessorCount, [math]::Floor($ramGB / 3)))
+          cmake --build --preset windows-release --target canary --parallel $jobs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $package = "release\canary-windows-release"
+          New-Item -ItemType Directory -Force $package | Out-Null
+          Copy-Item build\windows-release\bin\canary.exe, config.lua.dist, LICENSE $package
+          @(
+            "version=$env:GITHUB_REF_NAME"
+            "commit=$env:GITHUB_SHA"
+            "platform=windows-x86_64"
+          ) | Set-Content "$package\BUILD_INFO" -Encoding ascii
+          $checksums = foreach ($name in @("canary.exe", "config.lua.dist", "LICENSE")) {
+            $hash = (Get-FileHash "$package\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $checksums | Set-Content "$package\SHA256SUMS" -Encoding ascii
+          Compress-Archive -Path $package -DestinationPath release\canary-windows-release.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canary-windows-release
+          path: release/canary-windows-release.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Verify release packages
+        run: |
+          set -euo pipefail
+          linux_zip=release-assets/canary-linux-release/canary-linux-release.zip
+          windows_zip=release-assets/canary-windows-release/canary-windows-release.zip
+          test -s "$linux_zip"
+          test -s "$windows_zip"
+          mkdir -p verified/linux verified/windows
+          unzip -q "$linux_zip" -d verified/linux
+          unzip -q "$windows_zip" -d verified/windows
+          (cd verified/linux/canary-linux-release && sha256sum --check SHA256SUMS)
+          (cd verified/windows/canary-windows-release && sha256sum --check SHA256SUMS)
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            release-assets/canary-linux-release/canary-linux-release.zip \
+            release-assets/canary-windows-release/canary-windows-release.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Canary Bots with Cast $TAG" \
+            --generate-notes
