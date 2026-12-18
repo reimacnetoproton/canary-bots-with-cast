@@ -170,10 +170,65 @@ jobs:
           [ -n "$BENCH" ] || { echo "::error::canary_bench binary not found"; exit 1; }
           "$GITHUB_WORKSPACE/$BENCH" || echo "::notice::canary_bench reported a failure"
 
+  windows:
+    name: C++ build (Windows x64, MSVC v143)
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\.tools\vcpkg
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vcpkg baseline
+        shell: pwsh
+        run: |
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          "VCPKG_COMMIT=$baseline" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - uses: actions/cache@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-win-x64-v143-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-win-x64-v143-${{ env.VCPKG_COMMIT }}-
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: ${{ github.workspace }}\.tools\vcpkg
+          vcpkgGitURL: https://github.com/microsoft/vcpkg.git
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      - name: Configure Windows release preset
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .vcpkg-bincache | Out-Null
+          cmake --preset windows-release -DTOGGLE_BIN_FOLDER=ON `
+            -DVCPKG_PLATFORM_TOOLSET=v143 `
+            -DOPTIONS_ENABLE_SCCACHE=OFF `
+            -DOPTIONS_ENABLE_CCACHE=OFF `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build canary.exe
+        shell: pwsh
+        run: |
+          $ramGB = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+          $jobs = [math]::Max(1, [math]::Min([Environment]::ProcessorCount, [math]::Floor($ramGB / 3)))
+          "cores=$([Environment]::ProcessorCount) RAM=${ramGB}G -> $jobs jobs"
+          cmake --build --preset windows-release --target canary --parallel $jobs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path build\windows-release\bin\canary.exe)) {
+            throw "canary.exe was not produced"
+          }
+
   quality:
     name: Canary quality
     if: always()
-    needs: [lua, python, cpp]
+    needs: [lua, python, cpp, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -182,6 +237,7 @@ jobs:
           LUA_RESULT: ${{ needs.lua.result }}
           PYTHON_RESULT: ${{ needs.python.result }}
           CPP_RESULT: ${{ needs.cpp.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
         run: |
-          echo "$GITHUB_SHA lua=$LUA_RESULT python=$PYTHON_RESULT cpp=$CPP_RESULT" | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$LUA_RESULT" == success && "$PYTHON_RESULT" == success && "$CPP_RESULT" == success ]]
+          echo "$GITHUB_SHA lua=$LUA_RESULT python=$PYTHON_RESULT cpp=$CPP_RESULT windows=$WINDOWS_RESULT" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$LUA_RESULT" == success && "$PYTHON_RESULT" == success && "$CPP_RESULT" == success && "$WINDOWS_RESULT" == success ]]
