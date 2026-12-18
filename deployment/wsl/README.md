@@ -14,6 +14,37 @@ porta no host. Jogo e site publicam somente em `127.0.0.1`.
 
 ## Partida do jogo e histórico de status
 
+### Logon e parada coordenada
+
+No Windows, a tarefa de logon do usuário chama [start-canary.ps1](start-canary.ps1)
+a partir de uma cópia local. Ela abre o Docker Desktop se necessário e executa
+[autostart.py](autostart.py), instalado como
+`~/.local/share/canary-autostart/start.py` no Ubuntu WSL. Use limite de 35 minutos
+na tarefa, duas repetições com intervalo de três minutos e apenas uma instância.
+O verificador aguarda até 30 minutos, confere os 11 serviços da instalação com
+Eve e Observatório, depois o login, a porta do jogo e a API do Brain. Consulte
+`startup.log` ao lado do script no Ubuntu. Apenas falhas de partida com erro do
+Docker e política de reinício são repetidas. Uma parada manual limpa permanece
+válida. O logon depende da máquina ligada e da sessão do usuário.
+
+Para manutenção planejada, mantenha o banco disponível, aguarde a saída normal
+do jogo após SIGTERM e confira os recibos de jogadores e bots, a flag
+`should_restore_states` e o banco antes de parar o MariaDB. Se houver
+`SHUTDOWN_SAVE_FAILED`, preserve o processo e investigue antes de uma nova
+tentativa autorizada. A atividade é capturada antes de desconectar os jogadores.
+A gravação dos estados e da flag usa uma transação com recibo após os demais
+estágios. A limpeza da flag no próximo início é síncrona.
+
+Para sinais simultâneos, os dois contêineres precisam montar o mesmo volume
+local `shutdown-order` em `/run/canary-shutdown`. O jogo mantém uma trava
+compartilhada até sair. [database-shutdown.sh](database-shutdown.sh) aguarda
+a trava exclusiva antes de repassar SIGTERM ao MariaDB. Confira
+`[ShutdownOrder]` nos logs do banco. O Compose reserva 120 segundos para o
+jogo e 160 para o banco. O Docker ou o host pode impor um encerramento forçado
+antes da conclusão. A trava não protege contra SIGKILL ou queda de energia.
+
+### Conexão inicial
+
 O processo do jogo só inicia depois que a conta do jogo conecta ao banco
 `canary` e executa `SELECT 1`. O próprio contêiner faz a verificação, inclusive
 quando o Docker reinicia os serviços sem passar pelo Compose. Cada tentativa
@@ -655,3 +686,17 @@ Esse ensaio usa o MariaDB 11.4 já presente localmente, fixado pelo ID, com rede
 interna e banco em tmpfs próprios. Verifica vinte checkpoints e deadlocks
 provocados, incluindo XP e inventário; remove seus containers e rede no fim.
 `BOT_TEST_EVIDENCE=<diretorio>` preserva os logs do banco descartável.
+
+### Pulso do Brain e progresso entre salvamentos
+
+O ciclo do worker emite `Brain worker loop active` ao iniciar e a cada 30 segundos, sem dados de jogadores ou de provedores. O coletor exige um pulso com no máximo 90 segundos. Ausência de logs, pulso vencido e erros continuam acionando alertas. O pulso mostra que o ciclo avançou. A observação do Grizzle e as consultas do banco continuam independentes.
+
+O Eve mostra o progresso pendente mesmo quando o estado geral está verde. A diferença positiva só deixa de gerar AMBER se a observação estiver vigente e o último recibo `ProgressSave` do Grizzle tiver até 45 segundos e coincidir com o nível e XP do banco. A janela soma a espera mínima de 30 segundos da fila e 15 de tolerância de coleta. O recibo e o pulso precisam pertencer à execução atual de cada serviço. A observação deve ser do mesmo instante ou posterior ao recibo. Sem essa confirmação, confira a próxima gravação. Nível ou XP abaixo do banco gera RED mesmo se o outro campo aumentou. Verifique a ordem das leituras e os eventos do jogo antes de concluir que houve perda.
+
+### Alertas durante um piloto
+
+O relatório de produção confere o nome do contêiner, o serviço Compose e os rótulos
+`canary.qa.pilot` e `canary.qa.role` antes de excluir uma instância temporária do
+piloto. O encerramento esperado do jogo de teste deixa de gerar RED no Eve.
+Instâncias com identificação incompleta continuam na avaliação. Verifique o piloto
+pelos recibos do ensaio e por `release_pilot.py --root "$LAB" ids`.
